@@ -11,9 +11,6 @@
 #if !defined(NET_DISABLE_BROTLI)
 #include "base/compiler_specific.h"
 #include "base/containers/span.h"
-#include "base/feature_list.h"
-#include "net/base/features.h"
-#include "net/filter/rust_brotli_decoder.h"
 #include "third_party/brotli/src/c/include/brotli/decode.h"
 #endif
 
@@ -21,22 +18,8 @@ namespace net {
 namespace {
 
 #if !defined(NET_DISABLE_BROTLI)
-// Decompresses `encoded` into `decoded`, with the Rust decoder if
-// `features::kRustBrotliInNet` is enabled. Returns whether `encoded` starts
-// with a complete brotli stream that decompresses to exactly `decoded.size()`
-// bytes. Like `BrotliDecoderDecompress()`, it ignores bytes after the stream.
 bool DecompressBrotli(base::span<const uint8_t> encoded,
                       base::span<uint8_t> decoded) {
-  if (base::FeatureList::IsEnabled(features::kRustBrotliInNet)) {
-    // RFC 8879 only allows brotli as RFC 7932 defines it, so like
-    // `BrotliDecoderDecompress()`, the decoder rejects the large-window
-    // extension.
-    rust_brotli::Decoder decoder;
-    const rust_brotli::DecodeResult result =
-        decoder.decompress_stream(/*dictionary=*/{}, encoded, decoded);
-    return result.result == BROTLI_DECODER_RESULT_SUCCESS &&
-           result.bytes_written == decoded.size();
-  }
   size_t decoded_size = decoded.size();
   return BrotliDecoderDecompress(encoded.size(), encoded.data(), &decoded_size,
                                  decoded.data()) ==

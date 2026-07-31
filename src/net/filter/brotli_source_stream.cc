@@ -12,16 +12,13 @@
 
 #include "base/check_op.h"
 #include "base/containers/span.h"
-#include "base/feature_list.h"
 #include "base/functional/bind.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/metrics/histogram_macros.h"
 #include "base/numerics/safe_conversions.h"
 #include "base/time/time.h"
 #include "base/timer/elapsed_timer.h"
-#include "net/base/features.h"
 #include "net/base/io_buffer.h"
-#include "net/filter/rust_brotli_decoder.h"
 #include "net/filter/source_stream_type.h"
 #include "third_party/brotli/src/c/include/brotli/decode.h"
 #include "third_party/brotli/src/c/include/brotli/shared_dictionary.h"
@@ -60,13 +57,6 @@ constexpr HistogramNames kDecodingThroughputHistograms = {
     "Net.BrotliFilter.DecodingThroughput.Dcb"};
 // LINT.ThenChange(//tools/metrics/histograms/variants.xml:BrotliFilterEncoding)
 
-// The values of `rust_brotli::DecodeResult::result` (see
-// //net/filter/rust_brotli_decoder.rs).
-static_assert(BROTLI_DECODER_RESULT_ERROR == 0);
-static_assert(BROTLI_DECODER_RESULT_SUCCESS == 1);
-static_assert(BROTLI_DECODER_RESULT_NEEDS_MORE_INPUT == 2);
-static_assert(BROTLI_DECODER_RESULT_NEEDS_MORE_OUTPUT == 3);
-
 struct BrotliDecoderStateDeleter {
   void operator()(BrotliDecoderState* ptr) const {
     BrotliDecoderDestroyInstance(ptr);
@@ -83,13 +73,6 @@ class BrotliSourceStream : public FilterSourceStream {
       : FilterSourceStream(SourceStreamType::kBrotli, std::move(upstream)),
         dictionary_(std::move(dictionary)),
         dictionary_size_(dictionary_size) {
-    if (base::FeatureList::IsEnabled(features::kRustBrotliInNet)) {
-      rust_decoder_ = std::make_unique<rust_brotli::Decoder>();
-      if (dictionary_) {
-        CHECK(rust_decoder_->attach_dictionary(dictionary_size_));
-      }
-      return;
-    }
     // The nullptrs mean the decoder will use malloc() and free() directly.
     brotli_state_.reset(BrotliDecoderCreateInstance(nullptr, nullptr, nullptr));
     CHECK(brotli_state_);
@@ -222,16 +205,6 @@ class BrotliSourceStream : public FilterSourceStream {
   // this stream, and removes the bytes that it read and wrote from them.
   BrotliDecoderResult Decompress(base::span<const uint8_t>& input,
                                  base::span<uint8_t>& output) {
-    if (rust_decoder_) {
-      const base::span<const uint8_t> dictionary =
-          dictionary_ ? dictionary_->first(dictionary_size_)
-                      : base::span<const uint8_t>();
-      const rust_brotli::DecodeResult result =
-          rust_decoder_->decompress_stream(dictionary, input, output);
-      input = input.subspan(result.bytes_read);
-      output = output.subspan(result.bytes_written);
-      return static_cast<BrotliDecoderResult>(result.result);
-    }
     const uint8_t* next_in = input.data();
     size_t available_in = input.size();
     uint8_t* next_out = output.data();
@@ -248,9 +221,6 @@ class BrotliSourceStream : public FilterSourceStream {
   // value that isn't negative if there is none. It's an `int`, because codes
   // that the Rust crate may add wouldn't be valid `BrotliDecoderErrorCode`s.
   int GetErrorCode() const {
-    if (rust_decoder_) {
-      return rust_decoder_->error_code();
-    }
     return BrotliDecoderGetErrorCode(brotli_state_.get());
   }
 
@@ -266,10 +236,7 @@ class BrotliSourceStream : public FilterSourceStream {
   const scoped_refptr<IOBuffer> dictionary_;
   const size_t dictionary_size_;
 
-  // Only one of these is set, depending on `features::kRustBrotliInNet`. The C
-  // decoder keeps a pointer to `dictionary_`, so it must be destroyed first.
   std::unique_ptr<BrotliDecoderState, BrotliDecoderStateDeleter> brotli_state_;
-  std::unique_ptr<rust_brotli::Decoder> rust_decoder_;
 
   DecodingStatus decoding_status_ = DecodingStatus::DECODING_IN_PROGRESS;
 
