@@ -544,7 +544,6 @@ bool BaseInitLoggingImpl(const LoggingSettings& settings) {
 
 void SetMinLogLevel(int level) {
   g_min_log_level = std::min(LOGGING_FATAL, level);
-  internal::update_rust_log_level(g_min_log_level);
 }
 
 int GetMinLogLevel() {
