@@ -109,6 +109,18 @@ size_t wcsrtombs(char* restrict dst, const wchar_t** restrict src, size_t len,
 #    define __CORRECT_ISO_CPP_WCHAR_H_PROTO
 #  endif
 
+// Windows SDK 10.0.26100.0's ucrt/wchar.h includes <arm_neon.h> outside
+// extern "C". When <wchar.h> is pulled in under an explicit extern "C++"
+// block (such as BoringSSL's openssl/span.h), Clang 24's arm_vector_types.h
+// hits a language-linkage conflict on __arm_set_fpm_* builtins. Pre-include
+// <arm_neon.h> with C linkage so its include guard is set first.
+#  if defined(__cplusplus) && defined(_WIN32) && (defined(_M_ARM64) || defined(_M_ARM64EC))
+#    include <stdint.h>
+extern "C" {
+#    include <arm_neon.h>
+}
+#  endif
+
 // The inclusion of the system's <wchar.h> is intentionally done once outside of any include
 // guards because some code expects to be able to include the underlying system header multiple
 // times to get different definitions based on the macros that are set before inclusion.
