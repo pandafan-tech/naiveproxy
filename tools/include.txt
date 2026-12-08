@@ -23,7 +23,9 @@
 ^chrome/build/*.txt
 ^chrome/version.gni
 ^components/cbor
+^components/cronet
 ^components/network_time
+^components/prefs
 ^components/unexportable_keys
 ^components/version_info
 ^components/embedder_support/BUILD.gn
