@@ -135,6 +135,20 @@ bool TlsClientHandshaker::CryptoConnect() {
     return false;
   }
 
+  // cronet-reality: apply the REALITY-QUIC config registered for this
+  // authority (SNI + route port), as SSLClientSocketImpl::Init does for TCP.
+  // A missing entry leaves the connection plain QUIC.
+  if (!server_id_.host().empty() &&
+      !SSL_apply_reality_global_config_for_authority(
+          ssl(), server_id_.host().c_str(), server_id_.port())) {
+    CloseConnection(QUIC_HANDSHAKE_FAILED,
+                    "Client failed to apply REALITY configuration");
+    return false;
+  }
+  // REALITY-QUIC writes its auth tag after any PSK binder, so it never
+  // resumes; skip the session cache so no 0-RTT state is prepared.
+  const bool reality_configured = SSL_reality_is_configured(ssl()) == 1;
+
   if (!SetAlpn()) {
     CloseConnection(QUIC_HANDSHAKE_FAILED, "Client failed to set ALPN");
     return false;
@@ -148,7 +162,7 @@ bool TlsClientHandshaker::CryptoConnect() {
   }
 
   // Set a session to resume, if there is one.
-  if (session_cache_) {
+  if (session_cache_ && !reality_configured) {
     cached_state_ = session_cache_->Lookup(
         server_id_, session()->GetClock()->WallNow(), SSL_get_SSL_CTX(ssl()));
   }
@@ -592,10 +606,18 @@ QuicAsyncStatus TlsClientHandshaker::VerifyCertChain(
   std::string sct_list(reinterpret_cast<const char*>(sct_list_raw),
                        sct_list_len);
 
-  return proof_verifier_->VerifyCertChain(
+  // cronet-reality: stash the SSL handle for the Chromium ProofVerifier
+  // so it can detect REALITY-enabled sessions and short-circuit cert
+  // chain validation in favor of the HMAC tag carried in the leaf's
+  // signature field. See SSL_reality_register_pending_verify in
+  // BoringSSL's handshake_client.cc for the rationale.
+  SSL_reality_register_pending_verify(ssl());
+  QuicAsyncStatus status = proof_verifier_->VerifyCertChain(
       server_id_.host(), server_id_.port(), certs, ocsp_response, sct_list,
       verify_context_.get(), error_details, details, out_alert,
       std::move(callback));
+  SSL_reality_clear_pending_verify();
+  return status;
 }
 
 void TlsClientHandshaker::OnProofVerifyDetailsAvailable(
