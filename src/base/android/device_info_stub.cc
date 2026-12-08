@@ -9,8 +9,10 @@
 static constexpr std::string empty;
 
 namespace base::android::device_info {
+#if __ANDROID_API__ >= 29
 void Set(const IDeviceInfo& info) {
 }
+#endif
 
 const std::string& gms_version_code() {
   return empty;
@@ -57,5 +59,11 @@ void set_is_xr_for_testing() {
 }
 
 void reset_is_xr_for_testing() {
+}
+
+std::optional<std::string> set_device_name_for_testing(
+    base::PassKey<ScopedDeviceName>,
+    std::optional<std::string> device_name) {
+  return std::nullopt;
 }
 }  // namespace base::android::device_info
