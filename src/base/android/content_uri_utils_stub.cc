@@ -19,6 +19,11 @@ base::android::ScopedJavaLocalRef<jobject> OpenContentUri(const FilePath&, uint3
   return {};
 }
 
+base::expected<base::android::ScopedJavaLocalRef<jobject>, File::Error>
+OpenContentUriWithExplicitMode(const FilePath&, std::string_view) {
+  return base::unexpected(File::FILE_ERROR_FAILED);
+}
+
 int ContentUriGetFd(const base::android::JavaRef<jobject>&) {
   return -1;
 }
@@ -42,6 +47,10 @@ bool IsDocumentUri(const FilePath& content_uri) {
   return false;
 }
 }  // namespace internal
+
+ContentUriOwner ResolveContentUriOwner(const FilePath& content_uri) {
+  return ContentUriOwner::kUnresolved;
+}
 
 std::string GetContentUriMimeType(const FilePath& content_uri) {
   return {};

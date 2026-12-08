@@ -87,6 +87,10 @@ int sdk_int() {
   return sdk;
 }
 
+int sdk_int_full() {
+  return sdk_int() * 100000;
+}
+
 bool is_debug_android() {
   static const bool debug = GetSystemProperty("ro.debuggable") == "1";
   return debug;

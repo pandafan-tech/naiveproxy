@@ -49,6 +49,10 @@ bool is_debug_app() {
   return false;
 }
 
+bool is_system_app() {
+  return false;
+}
+
 int target_sdk_version() {
   return 0;
 }
