@@ -93,6 +93,10 @@ void PlatformThread::SetName(const std::string& name) {
     DPLOG(ERROR) << "prctl(PR_SET_NAME)";
 }
 
+void PlatformThreadAndroid::InitializeFeatures() {
+  // The standalone implementation uses fixed priorities and no affinity trial.
+}
+
 void InitThreading() {}
 
 void TerminateOnThread() {}
