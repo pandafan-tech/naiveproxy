@@ -624,10 +624,6 @@ class CustomRootSystemTrustStore : public net::SystemTrustStore {
     return trust_store_->Contains(cert);
   }
 
-  bool IsKnownMtcAnchor(const bssl::MTCAnchor* anchor) const override {
-    return false;
-  }
-
 #if BUILDFLAG(CHROME_ROOT_STORE_SUPPORTED)
   net::PlatformTrustStore* GetPlatformTrustStore() override { return nullptr; }
 
@@ -664,7 +660,7 @@ class CustomRootSystemTrustStore : public net::SystemTrustStore {
   bool IsMtcCosignerPolicySatisfied(
       const bssl::ParsedCertificate& target_cert,
       base::Time current_time,
-      const bssl::MTCAnchor* mtc_anchor,
+      const bssl::ParsedCertificate& mtc_ca_cert,
       base::span<const std::vector<uint8_t>> valid_additional_cosigners,
       const net::NetLogWithSource& net_log) const override {
     return false;

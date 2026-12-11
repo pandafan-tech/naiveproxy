@@ -219,7 +219,7 @@ source_set("asan_raw_ptr_service") {
       ":tracing_buildflags",
       "//base/allocator/partition_allocator/src/partition_alloc",
       "//build:blink_buildflags",
-      "//build/rust/crubit:annotations",
+      "//third_party/crubit:annotations",
       "//third_party/abseil-cpp:absl",
       "//third_party/perfetto:libperfetto",
     ]
@@ -1174,6 +1174,7 @@ component("base") {
   assert_no_deps = [ ":native_unwinder_android" ]
 
   public_deps = [
+    "//third_party/crubit:annotations",
     ":anchor_functions_buildflags",
     ":base_static",
     ":cfi_buildflags",
@@ -2861,124 +2862,6 @@ static_library("base_static") {
   if (!is_debug) {
     configs -= [ "//build/config/compiler:default_optimization" ]
     configs += [ "//build/config/compiler:optimize_max" ]
-  }
-}
-
-buildflag_header("i18n_transliterator") {
-  header = "transliterator_buildflags.h"
-  header_dir = "base/i18n"
-  flags = [ "BUILD_RUST_TRANSLIT=$enable_rust_translit" ]
-}
-
-if (enable_rust_translit) {
-  rust_static_library("i18n_transliterator_ffi") {
-    allow_unsafe = true  # Needed for FFI that underpins the `cxx` crate.
-    crate_root = "i18n/transliterator.rs"
-    sources = [
-      "i18n/translit/custom_transliterator.rs",
-      "i18n/transliterator.rs",
-    ]
-    cxx_bindings = [ "i18n/transliterator.rs" ]
-    visibility = [ ":i18n" ]
-    deps = [
-      "//third_party/rust/icu_casemap/v2:lib",
-      "//third_party/rust/icu_experimental/v0_7:lib",
-      "//third_party/rust/icu_locale_core/v2:lib",
-      "//third_party/rust/icu_normalizer/v2:lib",
-    ]
-  }
-}
-
-component("i18n") {
-  output_name = "base_i18n"
-  sources = [
-    "i18n/base_i18n_switches.cc",
-    "i18n/base_i18n_switches.h",
-    "i18n/break_iterator.cc",
-    "i18n/break_iterator.h",
-    "i18n/case_conversion.cc",
-    "i18n/case_conversion.h",
-    "i18n/char_iterator.cc",
-    "i18n/char_iterator.h",
-    "i18n/character_encoding.cc",
-    "i18n/character_encoding.h",
-    "i18n/encoding_detection.cc",
-    "i18n/encoding_detection.h",
-    "i18n/file_util_icu.cc",
-    "i18n/file_util_icu.h",
-    "i18n/i18n_constants.cc",
-    "i18n/i18n_constants.h",
-    "i18n/icu4c_tag_converter.cc",
-    "i18n/icu4c_tag_converter.h",
-    "i18n/icu_string_conversions.cc",
-    "i18n/icu_string_conversions.h",
-    "i18n/icu_util.cc",
-    "i18n/icu_util.h",
-    "i18n/message_formatter.cc",
-    "i18n/message_formatter.h",
-    "i18n/number_formatting.cc",
-    "i18n/number_formatting.h",
-    "i18n/rtl.cc",
-    "i18n/rtl.h",
-    "i18n/streaming_utf8_validator.cc",
-    "i18n/streaming_utf8_validator.h",
-    "i18n/string_compare.cc",
-    "i18n/string_compare.h",
-    "i18n/string_search.cc",
-    "i18n/string_search.h",
-    "i18n/time_formatting.cc",
-    "i18n/time_formatting.h",
-    "i18n/unicode_string_util.cc",
-    "i18n/unicode_string_util.h",
-    "i18n/unicodestring.h",
-    "i18n/utf8_validator_tables.cc",
-    "i18n/utf8_validator_tables.h",
-  ]
-  defines = [ "BASE_I18N_IMPLEMENTATION" ]
-  public_deps = [
-    ":base",
-    "//base/i18n:base_i18n_export",
-    "//base/i18n:language_tag",
-    "//base/i18n:time_formatting_types",
-    "//base/i18n:timezone",
-    "//base/i18n/icubridge",
-    "//third_party/ced",
-    "//third_party/icu",
-  ]
-  deps = [
-    "//base/i18n/internal:canonical_language_tags",
-    "//build:chromecast_buildflags",
-  ]
-
-  if (!is_cronet_build) {
-    sources += [
-      "i18n/transliterator.cc",
-      "i18n/transliterator.h",
-    ]
-    deps += [ ":i18n_transliterator" ]
-    if (enable_rust_translit) {
-      deps += [ ":i18n_transliterator_ffi" ]
-    }
-  }
-  if (!is_debug) {
-    configs -= [ "//build/config/compiler:default_optimization" ]
-    configs += [ "//build/config/compiler:optimize_max" ]
-  }
-
-  if (is_mac) {
-    frameworks = [ "CoreFoundation.framework" ]
-  }
-
-  if (is_win) {
-    public_deps += [ "//base/i18n:win_i18n" ]
-  }
-
-  if (is_android) {
-    sources += [
-      "i18n/android_locale.cc",
-      "i18n/android_locale.h",
-    ]
-    deps += [ ":base_jni" ]
   }
 }
 

@@ -12,14 +12,34 @@
 #include <utility>
 #include <vector>
 
-#include "base/feature.h"
-#include "base/feature_list.h"
 #include "base/metrics/histogram_functions.h"
 #include "base/time/time.h"
 
 namespace net::structured_headers {
 
 namespace {
+
+constexpr char kTimeMetricItem[] = "Net.StructuredHeaders.ParseItem.Time";
+constexpr char kTimeMetricList[] = "Net.StructuredHeaders.ParseList.Time";
+constexpr char kTimeMetricDictionary[] =
+    "Net.StructuredHeaders.ParseDictionary.Time";
+
+constexpr char kSuccessMetricItem[] = "Net.StructuredHeaders.ParseItem.Success";
+constexpr char kSuccessMetricList[] = "Net.StructuredHeaders.ParseList.Success";
+constexpr char kSuccessMetricDictionary[] =
+    "Net.StructuredHeaders.ParseDictionary.Success";
+
+template <typename Parse>
+auto ParseAndRecordMetrics(std::string_view time_metric,
+                           std::string_view success_metric,
+                           Parse&& parse) {
+  const base::TimeTicks start = base::TimeTicks::Now();
+  auto result = parse();
+  base::UmaHistogramMicrosecondsTimes(time_metric,
+                                      base::TimeTicks::Now() - start);
+  base::UmaHistogramBoolean(success_metric, !!result);
+  return result;
+}
 
 std::optional<ParameterizedItem> ParseItemInternal(std::string_view str,
                                                    bool strict) {

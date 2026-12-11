@@ -90,3 +90,5 @@
 ^tools/update_pgo_profiles.py
 ^tools/win/DebugVisualizers
 ^url
+^build_overrides/crubit.gni
+^third_party/crubit

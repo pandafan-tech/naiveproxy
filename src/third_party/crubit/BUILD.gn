@@ -1,0 +1,9 @@
+config("annotations_include") {
+  include_dirs = [ "." ]
+}
+
+source_set("annotations") {
+  all_dependent_configs = [ ":annotations_include" ]
+  public = [ "support/annotations.h" ]
+  sources = [ "support/annotations_internal.h" ]
+}
