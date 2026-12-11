@@ -5,6 +5,15 @@
 import("//build/buildflag_header.gni")
 import("//build/config/cronet/config.gni")
 
+buildflag_header("buildflags") {
+  header = "cbor_buildflags.h"
+
+  # TODO(crbug.com/535682335): Remove `USE_CBOR_RUST` buildflag entirely,
+  # unconditionally enable Rust CBOR parser, and drop `is_cronet_build` check
+  # once Cronet supports Crubit dependencies.
+  flags = [ "USE_CBOR_RUST=!$is_cronet_build" ]
+}
+
 source_set("cbor_headers") {
   visibility = [ ":*" ]
   sources = [
@@ -16,7 +25,10 @@ source_set("cbor_headers") {
     "writer.h",
   ]
 
-  public_deps = [ "//base" ]
+  public_deps = [
+    ":buildflags",
+    "//base",
+  ]
 }
 
 source_set("cbor_rust_impl") {
@@ -30,11 +42,17 @@ source_set("cbor_rust_impl") {
   defines = [ "CBOR_IMPLEMENTATION" ]
 
   deps = [
+    ":buildflags",
     ":cbor_headers",
     "//base",
-    "//build/rust/crubit",
-    "//components/cbor/rust:cbor_rust_bindings",
   ]
+
+  if (!is_cronet_build) {
+    deps += [
+      "//build/rust/crubit",
+      "//components/cbor/rust:cbor_rust_bindings",
+    ]
+  }
 }
 
 component("cbor") {
@@ -46,6 +64,7 @@ component("cbor") {
   defines = [ "CBOR_IMPLEMENTATION" ]
 
   public_deps = [
+    ":buildflags",
     ":cbor_headers",
     "//base",
   ]
