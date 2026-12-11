@@ -1,0 +1,498 @@
+// Copyright (c) 2026 The Chromium Authors. All rights reserved.
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef QUICHE_QUIC_MOQT_MOQT_KEY_VALUE_PAIR_H_
+#define QUICHE_QUIC_MOQT_MOQT_KEY_VALUE_PAIR_H_
+
+#include <cstddef>
+#include <cstdint>
+#include <initializer_list>
+#include <optional>
+#include <string>
+#include <type_traits>
+#include <variant>
+#include <vector>
+
+#include "absl/container/btree_map.h"
+#include "absl/status/status.h"
+#include "absl/strings/str_cat.h"
+#include "absl/strings/string_view.h"
+#include "quiche/quic/core/quic_time.h"
+#include "quiche/quic/moqt/moqt_names.h"
+#include "quiche/quic/moqt/moqt_priority.h"
+#include "quiche/quic/moqt/moqt_types.h"
+#include "quiche/common/platform/api/quiche_bug_tracker.h"
+#include "quiche/common/platform/api/quiche_export.h"
+#include "quiche/common/platform/api/quiche_logging.h"
+#include "quiche/common/quiche_callbacks.h"
+
+namespace moqt {
+
+// Helper struct to quickly create Key-Value pairs to use in
+// KeyValuePairList::insert().
+struct KeyValuePair {
+  uint64_t key;
+  std::variant<uint64_t, absl::string_view> value;
+
+  // Constructor used by the KeyValuePair parser, which is agnostic to whether
+  // the key value pair is an Option or a Property.
+  KeyValuePair(uint64_t key, std::variant<uint64_t, absl::string_view> value)
+      : key(key), value(value) {}
+
+  // Templates to allow callers to use enum key types instead of explicitly
+  // casting to uint64_t.
+  template <
+      typename K, typename V, std::enable_if_t<std::is_enum_v<K>, uint64_t> = 0,
+      std::enable_if_t<std::is_integral_v<V> || std::is_enum_v<V>, uint64_t> =
+          0>
+  KeyValuePair(K key, V raw_value)
+      : key(static_cast<uint64_t>(key)),
+        value(static_cast<uint64_t>(raw_value)) {}
+
+  template <typename K, std::enable_if_t<std::is_enum_v<K>, uint64_t> = 0>
+  KeyValuePair(K key, absl::string_view raw_value)
+      : key(static_cast<uint64_t>(key)), value(raw_value) {}
+
+  // QuicTimeDelta that maps to an int.
+  template <typename K, std::enable_if_t<std::is_enum_v<K>, uint64_t> = 0>
+  KeyValuePair(K key, quic::QuicTimeDelta raw_value)
+      : key(static_cast<uint64_t>(key)),
+        value(static_cast<uint64_t>(raw_value.ToMilliseconds())) {}
+};
+
+// Encodes a list of key-value pairs common to both Options and Properties.
+// If the key is odd, it is a length-prefixed string (which may encode further
+// item-specific structure). If the key is even, it is a varint.
+// This class does not interpret the semantic meaning of the keys and values.
+// Keys must be ordered.
+class QUICHE_EXPORT KeyValuePairList {
+ public:
+  KeyValuePairList() = default;
+  KeyValuePairList(const KeyValuePairList&) = default;
+  KeyValuePairList(KeyValuePairList&&) noexcept = default;
+  KeyValuePairList& operator=(const KeyValuePairList& other) = default;
+  KeyValuePairList& operator=(KeyValuePairList&& other) noexcept = default;
+
+  size_t size() const { return map_.size(); }
+  void insert(KeyValuePair pair);
+  size_t count(uint64_t key) const { return map_.count(key); }
+  bool contains(uint64_t key) const { return map_.contains(key); }
+
+  using ValueCallback = quiche::UnretainedCallback<bool(
+      uint64_t, std::variant<uint64_t, absl::string_view>)>;
+  // Iterates through the whole list in increasing numerical order of key, and
+  // executes |callback| for each element.
+  // Returns false if |callback| returns false for any element.
+  bool ForEach(ValueCallback callback) const;
+  using ValueVector = std::vector<std::variant<uint64_t, absl::string_view>>;
+  ValueVector Get(uint64_t key) const;
+  void clear() { map_.clear(); }
+  bool operator==(const KeyValuePairList& other) const = default;
+
+  // Returns the first key in the range [min_key, max_key], or nullopt if
+  // there is no such key.
+  std::optional<uint64_t> first_key_in_range(uint64_t min_key,
+                                             uint64_t max_key) const {
+    auto it = map_.lower_bound(min_key);
+    if (it == map_.end() || it->first > max_key) {
+      return std::nullopt;
+    }
+    return it->first;
+  }
+
+ private:
+  absl::btree_multimap<uint64_t, std::variant<uint64_t, std::string>> map_;
+};
+
+enum AuthTokenType : uint64_t {
+  kOutOfBand = 0x0,
+
+  kMaxAuthTokenType = 0x0,
+};
+enum AuthTokenAliasType : uint64_t {
+  kDelete = 0x0,
+  kRegister = 0x1,
+  kUseAlias = 0x2,
+  kUseValue = 0x3,
+
+  kMaxValue = 0x3,
+};
+struct AuthToken {
+  AuthToken(uint64_t alias, AuthTokenAliasType alias_type)
+      : alias_type(alias_type), alias(alias) {
+    QUICHE_DCHECK(alias_type == AuthTokenAliasType::kDelete ||
+                  alias_type == AuthTokenAliasType::kUseAlias);
+  }
+  AuthToken(uint64_t alias, AuthTokenType type, absl::string_view value)
+      : alias_type(AuthTokenAliasType::kRegister),
+        alias(alias),
+        type(type),
+        value(value) {}
+  AuthToken(AuthTokenType type, absl::string_view value)
+      : alias_type(AuthTokenAliasType::kUseValue), type(type), value(value) {}
+  bool operator==(const AuthToken& other) const = default;
+
+  AuthTokenAliasType alias_type;
+  std::optional<uint64_t> alias;
+  std::optional<AuthTokenType> type;
+  std::optional<std::string> value;
+};
+
+enum class QUICHE_EXPORT MoqtLocationFilterType : uint8_t {
+  kNoFilter = 0x0,
+  kRelativeStart = 0x1,
+  kAbsoluteStart = 0x2,
+  kAbsoluteStartGroupEnd = 0x3,
+  kAbsoluteRange = 0x4,
+  kNextObject = 0x5,
+};
+
+class QUICHE_EXPORT LocationFilter {
+ public:
+  // Factory functions
+  static LocationFilter NoLocationFilter() {
+    return LocationFilter(MoqtLocationFilterType::kNoFilter, Location(0, 0),
+                          Location(kMaxGroupId, kMaxObjectId));
+  }
+  static LocationFilter RelativeStartFilter(uint64_t start_group) {
+    return LocationFilter(MoqtLocationFilterType::kRelativeStart,
+                          Location(start_group, 0),
+                          Location(kMaxGroupId, kMaxObjectId));
+  }
+  static LocationFilter AbsoluteStartFilter(Location start) {
+    return LocationFilter(MoqtLocationFilterType::kAbsoluteStart, start,
+                          Location(kMaxGroupId, kMaxObjectId));
+  }
+  static LocationFilter AbsoluteStartGroupEndFilter(Location start,
+                                                    uint64_t end_group) {
+    if (end_group < start.group) {
+      QUICHE_BUG(moqt_end_before_start) << "End group is before start location";
+      return NoLocationFilter();
+    }
+    return LocationFilter(MoqtLocationFilterType::kAbsoluteStartGroupEnd, start,
+                          Location(end_group, kMaxObjectId));
+  }
+  static LocationFilter AbsoluteRangeFilter(Location start, Location end) {
+    if (end < start) {
+      QUICHE_BUG(moqt_end_before_start)
+          << "End location is before start location";
+      return NoLocationFilter();
+    }
+    return LocationFilter(MoqtLocationFilterType::kAbsoluteRange, start, end);
+  }
+  static LocationFilter NextObjectFilter() {
+    return LocationFilter(MoqtLocationFilterType::kNextObject, Location(0, 0),
+                          Location(kMaxGroupId, kMaxObjectId));
+  }
+  ~LocationFilter() = default;
+  LocationFilter(const LocationFilter& other) = default;
+  LocationFilter& operator=(const LocationFilter& other) = default;
+
+  Location start() const {
+    return type_ == MoqtLocationFilterType::kRelativeStart ? Location(0, 0)
+                                                           : start_;
+  }
+  uint64_t end_group() const { return end_.group; }
+  Location end() const { return end_; }
+  std::optional<uint64_t> relative_start_offset() const {
+    return type_ == MoqtLocationFilterType::kRelativeStart
+               ? std::optional<uint64_t>(start_.group)
+               : std::nullopt;
+  }
+  bool is_next_object() const {
+    return type_ == MoqtLocationFilterType::kNextObject;
+  }
+  // If true, the filter does not depend on knowing LargestObject, or we
+  // already know LargestObject. A Subscriber cannot have an unknown window,
+  // because it can't process an object without getting the track alias from
+  // the SubscribeOk. Do not call for FETCH.
+  bool WindowKnown() const {
+    return type_ != MoqtLocationFilterType::kRelativeStart &&
+           type_ != MoqtLocationFilterType::kNextObject;
+  }
+  // Publishers should not call InWindow() if !WindowKnown(), as they should
+  // not forward objects without knowing the window.
+  bool InWindow(Location location) const {
+    return location >= start() && location <= end();
+  }
+  bool InWindow(uint64_t group) const {
+    return (group >= start().group) && group <= end().group;
+  }
+
+  // Update the filter when LargestObject is learned. If the type is
+  // RelativeStart or NextObject, sets start_. Only used for subscriptions.
+  void ConvertRelativeToAbsolute(const std::optional<Location>& largest_object);
+  // Only used for FETCH. Sets end_. If end_ < start_, returns a status that
+  // maps to kOutOfRange.
+  absl::Status TrimEndLocation(const Location& end_location);
+
+  bool operator==(const LocationFilter& other) const = default;
+
+ private:
+  LocationFilter(MoqtLocationFilterType type, Location start, Location end)
+      : type_(type), start_(start), end_(end) {}
+  MoqtLocationFilterType type_;
+  Location start_;
+  Location end_;
+};
+
+// Setup Options.
+// TODO(martinduke): Implement an auth token cache.
+inline constexpr uint64_t kDefaultMaxAuthTokenCacheSize = 0;
+inline constexpr bool kDefaultSupportObjectAcks = false;
+enum class QUICHE_EXPORT SetupOption : uint64_t {
+  kPath = 0x1,
+  kAuthorizationToken = 0x3,
+  kMaxAuthTokenCacheSize = 0x4,
+  kAuthority = 0x5,
+  kMoqtImplementation = 0x7,
+
+  // QUICHE-specific extensions.
+  // Indicates support for OACK messages.
+  kSupportObjectAcks = 0xbbf1438,
+};
+// TODO(martinduke): Refactor this to be more like TrackProperties.
+struct QUICHE_EXPORT SetupOptions {
+  SetupOptions() = default;
+  // Constructors for tests.
+  SetupOptions(absl::string_view path, absl::string_view authority)
+      : path(path), authority(authority) {}
+
+  std::optional<std::string> path;
+  // TODO(martinduke): Turn authorization_token into structured data.
+  std::vector<AuthToken> authorization_tokens;
+  std::optional<uint64_t> max_auth_token_cache_size;
+  std::optional<std::string> authority;
+  std::optional<std::string> moqt_implementation;
+
+  std::optional<bool> support_object_acks;
+  bool operator==(const SetupOptions& other) const = default;
+  // Defined in moqt_framer.cc.
+  KeyValuePairList ToKeyValuePairList() const;
+  // Defined in moqt_parser.cc.
+  // If the class is not initialized with the default constructor, it is likely
+  // to return an error if a non-default field duplicates what is in |list|.
+  absl::Status FromKeyValuePairList(const KeyValuePairList& list);
+};
+
+enum class MessageParameter : uint64_t {
+  kObjectDeliveryTimeout = 0x02,
+  kAuthorizationToken = 0x03,
+  kRendezvousTimeout = 0x04,
+  kSubgroupDeliveryTimeout = 0x06,
+  kExpires = 0x08,
+  kLargestObject = 0x09,
+  kFillTimeout = 0x0a,
+  kForward = 0x10,
+  kSubscriberPriority = 0x20,
+  kLocationFilter = 0x21,
+  kGroupOrder = 0x22,
+  kFillParameters = 0x23,
+  kSubgroupFilter = 0x25,
+  kObjectIdFilter = 0x26,
+  kPriorityFilter = 0x27,
+  kObjectPropertyFilter = 0x28,
+  kNewGroupRequest = 0x32,
+  kTrackNamespacePrefix = 0x34,
+
+  kOackWindowSize = 0xbbF1438,
+};
+constexpr quic::QuicTimeDelta kDefaultDeliveryTimeout =
+    quic::QuicTimeDelta::Infinite();
+constexpr quic::QuicTimeDelta kDefaultExpires = quic::QuicTimeDelta::Infinite();
+constexpr bool kDefaultForward = true;
+constexpr quic::QuicTimeDelta kDefaultFillTimeout =
+    quic::QuicTimeDelta::Infinite();
+constexpr quic::QuicTimeDelta kDefaultRendezvousTimeout =
+    quic::QuicTimeDelta::Zero();
+// Limit to prevent the publisher from waiting too long for a rendezvous.
+constexpr quic::QuicTimeDelta kMaxRendezvousTimeout =
+    quic::QuicTimeDelta::FromSeconds(30);
+// Parameters that apply to the fill fetch stream in SUBSCRIBE or REQUEST_UPDATE
+// (draft-ietf-moq-transport section 9.20.15).
+struct FillParameters {
+  std::optional<quic::QuicTimeDelta> fill_timeout;
+  std::optional<MoqtPriority> subscriber_priority;
+  std::optional<LocationFilter> location_filter;
+  std::optional<MoqtGroupOrder> group_order;
+
+  bool operator==(const FillParameters& other) const = default;
+};
+struct MessageParameters {
+  MessageParameters() = default;
+  MessageParameters(const MessageParameters&) = default;
+  explicit MessageParameters(const FillParameters& fill)
+      : fill_timeout(fill.fill_timeout),
+        subscriber_priority(fill.subscriber_priority),
+        location_filter(fill.location_filter),
+        group_order(fill.group_order) {}
+  // Constructor for a LocationFilter.
+  explicit MessageParameters(const LocationFilter& filter)
+      : location_filter(filter) {}
+
+  // If |other| has a value in a particular field, replace the current value
+  // with it. Otherwise, leave unchanged. The exception is FILL_PARAMETERS,
+  // which does not persist across updates.
+  void Update(const MessageParameters& other);
+
+  std::optional<quic::QuicTimeDelta> subgroup_delivery_timeout;
+  std::vector<AuthToken> authorization_tokens;
+  std::optional<quic::QuicTimeDelta> rendezvous_timeout;
+  std::optional<quic::QuicTimeDelta> object_delivery_timeout;
+  std::optional<quic::QuicTimeDelta> expires;
+  std::optional<Location> largest_object;
+  std::optional<quic::QuicTimeDelta> fill_timeout;
+  bool forward() const { return forward_.value_or(kDefaultForward); }
+  void set_forward(bool forward) { forward_ = forward; }
+  void clear_forward() { forward_.reset(); }
+  bool forward_has_value() const { return forward_.has_value(); }
+  std::optional<MoqtPriority> subscriber_priority;
+  std::optional<LocationFilter> location_filter;
+  std::optional<MoqtGroupOrder> group_order;
+  std::optional<FillParameters> fill_parameters;
+  std::optional<uint64_t> new_group_request;
+  std::optional<TrackNamespace> track_namespace_prefix;
+
+  // QUICHE-specific parameters.
+  std::optional<quic::QuicTimeDelta> oack_window_size;
+  bool operator==(const MessageParameters& other) const = default;
+
+ private:
+  // "if (forward)" is bug-prone because it returns forward_.has_value(). Make
+  // it private and use public accessors instead.
+  std::optional<bool> forward_;
+};
+
+enum class PropertyType : uint64_t {
+  kObjectDeliveryTimeout = 0x02,
+  kMaxCacheDuration = 0x04,
+  kSubgroupDeliveryTimeout = 0x06,
+  kImmutableProperties = 0x0b,
+  kDefaultPublisherPriority = 0x0e,
+  kDefaultPublisherGroupOrder = 0x22,
+  kDynamicGroups = 0x30,
+  kPriorGroupIdGap = 0x3c,
+  kPriorObjectIdGap = 0x3e,
+};
+inline constexpr quic::QuicTimeDelta kDefaultMaxCacheDuration =
+    quic::QuicTimeDelta::Infinite();
+inline constexpr bool kDefaultImmutableProperties = false;
+inline constexpr MoqtGroupOrder kDefaultGroupOrder = MoqtGroupOrder::kAscending;
+inline constexpr bool kDefaultDynamicGroups = false;
+inline constexpr uint64_t kMinMandatoryTrackProperty = 0x4000;
+inline constexpr uint64_t kMaxMandatoryTrackProperty = 0x7FFF;
+class QUICHE_EXPORT MoqtProperties : public KeyValuePairList {
+ public:
+  virtual ~MoqtProperties() = default;
+
+  void clear() {
+    KeyValuePairList::clear();
+    immutable_properties_.clear();
+    malformed_immutable_properties_ = false;
+  }
+
+  // Adds the inner KeyValuePairList for kImmutableProperties, or marks it
+  // malformed if |immutable| is std::nullopt. If kImmutableProperties is not
+  // already present in the outer list, serializes |immutable| and inserts it.
+  void AddImmutablePropertyList(std::optional<KeyValuePairList> immutable);
+
+  // If present and well-formed, returns the value of the property. Returns the
+  // default value if missing or ill-formed.
+  quic::QuicTimeDelta object_delivery_timeout() const;
+  quic::QuicTimeDelta max_cache_duration() const;
+  quic::QuicTimeDelta subgroup_delivery_timeout() const;
+  absl::string_view immutable_properties() const;
+  MoqtPriority default_publisher_priority() const;
+  MoqtGroupOrder default_publisher_group_order() const;
+  bool dynamic_groups() const;
+  bool empty() const { return size() == 0; }
+
+  // Returns false if the property list contains illegal values.
+  bool Validate() const;
+  // Returns true if the property list contains duplicate known properties or
+  // malformed immutable properties. Subclasses override this to also reject
+  // properties invalid for their scope.
+  virtual bool IsMalformed() const;
+  // Returns OK if there are no unknown mandatory properties. Otherwise, returns
+  // an error.
+  absl::Status CheckForUnknownMandatoryProperty() const {
+    std::optional<uint64_t> key = first_key_in_range(
+        kMinMandatoryTrackProperty, kMaxMandatoryTrackProperty);
+    if (!key.has_value()) {
+      key = immutable_properties_.first_key_in_range(
+          kMinMandatoryTrackProperty, kMaxMandatoryTrackProperty);
+    }
+    return !key.has_value()
+               ? absl::OkStatus()
+               : absl::FailedPreconditionError(absl::StrCat(
+                     "Unknown mandatory property: 0x", absl::Hex(*key)));
+  }
+  bool operator==(const MoqtProperties& other) const = default;
+
+ protected:
+  MoqtProperties() = default;
+  explicit MoqtProperties(std::initializer_list<KeyValuePair> list) {
+    for (const auto& pair : list) {
+      insert(pair);
+    }
+  }
+  MoqtProperties(const MoqtProperties&) = default;
+  MoqtProperties(MoqtProperties&&) noexcept = default;
+  MoqtProperties& operator=(const MoqtProperties& other) = default;
+  MoqtProperties& operator=(MoqtProperties&& other) noexcept = default;
+
+  size_t TotalCount(PropertyType header) const {
+    uint64_t key = static_cast<uint64_t>(header);
+    return count(key) + immutable_properties_.count(key);
+  }
+
+ private:
+  // Returns the value of the property if there is exactly one, otherwise
+  // returns std::nullopt. Must not be called on odd property types.
+  std::optional<uint64_t> GetValueIfExactlyOne(PropertyType header) const;
+  // Verifies that if a property is present, its values are acceptable.
+  bool ValidateInner(PropertyType header, std::optional<uint64_t> min_value,
+                     std::optional<uint64_t> max_value) const;
+
+  KeyValuePairList immutable_properties_;
+  bool malformed_immutable_properties_ = false;
+};
+
+class QUICHE_EXPORT TrackProperties : public MoqtProperties {
+ public:
+  TrackProperties() = default;
+  explicit TrackProperties(std::initializer_list<KeyValuePair> list)
+      : MoqtProperties(list) {}
+  TrackProperties(const TrackProperties&) = default;
+  TrackProperties(TrackProperties&&) noexcept = default;
+  TrackProperties& operator=(const TrackProperties& other) = default;
+  TrackProperties& operator=(TrackProperties&& other) noexcept = default;
+  bool operator==(const TrackProperties& other) const = default;
+
+  // Returns true if the property list renders the track malformed (e.g., it
+  // contains object-only properties, duplicate known properties, or malformed
+  // immutable properties).
+  bool IsMalformed() const override;
+};
+
+class QUICHE_EXPORT ObjectProperties : public MoqtProperties {
+ public:
+  ObjectProperties() = default;
+  explicit ObjectProperties(std::initializer_list<KeyValuePair> list)
+      : MoqtProperties(list) {}
+  ObjectProperties(const ObjectProperties&) = default;
+  ObjectProperties(ObjectProperties&&) noexcept = default;
+  ObjectProperties& operator=(const ObjectProperties& other) = default;
+  ObjectProperties& operator=(ObjectProperties&& other) noexcept = default;
+  bool operator==(const ObjectProperties& other) const = default;
+
+  // Returns true if the property list renders the track malformed (e.g., it
+  // contains track-only properties, duplicate known properties, or malformed
+  // immutable properties).
+  bool IsMalformed() const override;
+};
+
+}  // namespace moqt
+
+#endif  // QUICHE_QUIC_MOQT_MOQT_KEY_VALUE_PAIR_H_

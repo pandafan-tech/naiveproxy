@@ -1,0 +1,182 @@
+// Copyright 2025 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#include "base/files/file_android.h"
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "base/android/content_uri_utils.h"
+#include "base/android/scoped_java_ref.h"
+#include "base/android/virtual_document_path.h"
+#include "base/check.h"
+#include "base/location.h"
+#include "base/notreached.h"
+#include "base/threading/scoped_blocking_call.h"
+#include "base/types/expected_macros.h"
+
+namespace base {
+
+namespace {
+
+struct OpenContentUriResult {
+  int fd;
+  android::ScopedJavaGlobalRef<jobject> java_parcel_file_descriptor;
+};
+
+std::string_view AccessModeToJavaMode(AndroidDocumentAccessMode access) {
+  switch (access) {
+    case AndroidDocumentAccessMode::kRead:
+      return "r";
+    case AndroidDocumentAccessMode::kReadWrite:
+      return "rw";
+    case AndroidDocumentAccessMode::kOverwrite:
+      return "wt";
+    case AndroidDocumentAccessMode::kReadWriteOverwrite:
+      return "rwt";
+    case AndroidDocumentAccessMode::kAppend:
+      return "wa";
+  }
+  NOTREACHED();
+}
+
+expected<OpenContentUriResult, File::Error> OpenContentUriWithModeAndGetFd(
+    const FilePath& path,
+    std::string_view mode) {
+  CHECK(path.IsContentUri());
+
+  ASSIGN_OR_RETURN(android::ScopedJavaLocalRef<jobject> pfd,
+                   internal::OpenContentUriWithExplicitMode(path, mode));
+
+  int fd = internal::ContentUriGetFd(pfd);
+  if (fd < 0) {
+    internal::ContentUriClose(pfd);
+    return unexpected(File::Error::FILE_ERROR_FAILED);
+  }
+  return OpenContentUriResult{fd, android::ScopedJavaGlobalRef<jobject>(pfd)};
+}
+
+std::optional<files_internal::VirtualDocumentPath> ParseVirtualPath(
+    const FilePath& path) {
+  if (!path.IsVirtualDocumentPath()) {
+    return std::nullopt;
+  }
+  return files_internal::VirtualDocumentPath::Parse(path.value());
+}
+
+}  // namespace
+
+File::File(FilePath path,
+           ScopedPlatformFile platform_file,
+           android::ScopedJavaGlobalRef<jobject> java_parcel_file_descriptor)
+    : File(std::move(platform_file)) {
+  path_ = std::move(path);
+  java_parcel_file_descriptor_ = std::move(java_parcel_file_descriptor);
+}
+
+expected<FilePath, File::Error> ResolveAndroidDocument(
+    const FilePath& virtual_path) {
+  ScopedBlockingCall scoped_blocking_call(FROM_HERE, BlockingType::MAY_BLOCK);
+  std::optional<files_internal::VirtualDocumentPath> vp =
+      ParseVirtualPath(virtual_path);
+  if (!vp) {
+    return unexpected(File::FILE_ERROR_INVALID_OPERATION);
+  }
+  ASSIGN_OR_RETURN(files_internal::ResolvedDocument resolved,
+                   vp->ResolveDocument());
+  if (resolved.is_directory) {
+    return unexpected(File::FILE_ERROR_NOT_A_FILE);
+  }
+  return FilePath(std::move(resolved.content_uri));
+}
+
+expected<FilePath, File::Error> CreateAndroidDocument(
+    const FilePath& virtual_path,
+    std::string_view mime_type) {
+  ScopedBlockingCall scoped_blocking_call(FROM_HERE, BlockingType::MAY_BLOCK);
+  std::optional<files_internal::VirtualDocumentPath> vp =
+      ParseVirtualPath(virtual_path);
+  if (!vp) {
+    return unexpected(File::FILE_ERROR_INVALID_OPERATION);
+  }
+  ASSIGN_OR_RETURN(std::string content_uri, vp->CreateDocument(mime_type));
+  return FilePath(std::move(content_uri));
+}
+
+File OpenAndroidDocument(const FilePath& content_uri,
+                         AndroidDocumentAccessMode access) {
+  ScopedBlockingCall scoped_blocking_call(FROM_HERE, BlockingType::MAY_BLOCK);
+  if (!content_uri.IsContentUri()) {
+    return File(File::FILE_ERROR_INVALID_OPERATION);
+  }
+  auto result =
+      OpenContentUriWithModeAndGetFd(content_uri, AccessModeToJavaMode(access));
+  if (!result.has_value()) {
+    return File(result.error());
+  }
+
+  return File(content_uri, ScopedPlatformFile(result->fd),
+              std::move(result->java_parcel_file_descriptor));
+}
+
+namespace files_internal {
+
+OpenAndroidFileResult::OpenAndroidFileResult(
+    FilePath content_uri,
+    int fd,
+    android::ScopedJavaGlobalRef<jobject> java_parcel_file_descriptor,
+    bool created)
+    : content_uri(std::move(content_uri)),
+      fd(fd),
+      java_parcel_file_descriptor(std::move(java_parcel_file_descriptor)),
+      created(created) {}
+
+OpenAndroidFileResult::OpenAndroidFileResult(OpenAndroidFileResult&&) = default;
+OpenAndroidFileResult& OpenAndroidFileResult::operator=(
+    OpenAndroidFileResult&&) = default;
+
+OpenAndroidFileResult::~OpenAndroidFileResult() = default;
+
+expected<OpenAndroidFileResult, File::Error> OpenAndroidFile(
+    const FilePath& path,
+    uint32_t flags) {
+  CHECK(path.IsContentUri() || path.IsVirtualDocumentPath());
+
+  // Validate before any provider call so rejected flags never create,
+  // truncate or delete anything.
+  std::optional<std::string> mode =
+      internal::TranslateOpenFlagsToJavaMode(flags);
+  if (!mode) {
+    return unexpected(File::FILE_ERROR_INVALID_OPERATION);
+  }
+
+  FilePath content_uri = path;
+  if (path.IsVirtualDocumentPath()) {
+    expected<FilePath, File::Error> resolved = ResolveAndroidDocument(path);
+    if (resolved.has_value()) {
+      content_uri = std::move(*resolved);
+    } else if (resolved.error() == File::FILE_ERROR_NOT_FOUND &&
+               (flags & File::FLAG_CREATE_ALWAYS)) {
+      // `FLAG_CREATE_ALWAYS` makes no exclusivity promise, so a single create
+      // is within its contract even if the provider picks another display name.
+      ASSIGN_OR_RETURN(content_uri, CreateAndroidDocument(
+                                        path, kUnknownAndroidDocumentMimeType));
+    } else {
+      return unexpected(resolved.error());
+    }
+  }
+
+  ASSIGN_OR_RETURN(OpenContentUriResult opened,
+                   OpenContentUriWithModeAndGetFd(content_uri, *mode));
+  return OpenAndroidFileResult(
+      std::move(content_uri), opened.fd,
+      std::move(opened.java_parcel_file_descriptor),
+      /*created=*/(flags & File::FLAG_CREATE_ALWAYS) != 0);
+}
+
+}  // namespace files_internal
+
+}  // namespace base

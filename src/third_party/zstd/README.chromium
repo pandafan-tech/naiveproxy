@@ -1,0 +1,22 @@
+Name: Zstandard
+Short Name: zstd
+URL: https://github.com/facebook/zstd
+Version: v1.6.0
+Revision: 916e8e70b33317d469a41ee837e47317807815c8
+Update Mechanism: Autoroll
+License: BSD-3-Clause
+License File: src/LICENSE
+CPEPrefix: cpe:/a:facebook:zstandard:1.6.0
+Security Critical: yes
+Shipped: yes
+
+Description:
+Zstandard is a fast lossless compression algorithm, targeting real-time
+compression scenarios at zlib-level and better compression ratios.
+This library is used to decode "Content-Encoding: zstd" responses.
+
+Zstandard is dual-licensed under BSD-3-Clause OR GPLv2. The BSD-3-Clause
+license is used here as it is more permissive.
+
+Local Modifications:
+- BUILD.gn: Added targets for compression and decompression.
