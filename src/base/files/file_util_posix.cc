@@ -733,18 +733,27 @@ int ReadAndroidFileStream(void* cookie, char* buf, int size) {
   return checked_cast<int>(bytes_read);
 }
 
-fpos64_t SeekAndroidFileStream(void* cookie, fpos64_t offset, int whence) {
+#if defined(__LP64__) && __ANDROID_API__ < 24
+using AndroidFileStreamOffset = fpos_t;
+static_assert(sizeof(AndroidFileStreamOffset) == sizeof(fpos64_t));
+#else
+using AndroidFileStreamOffset = fpos64_t;
+#endif
+
+AndroidFileStreamOffset SeekAndroidFileStream(void* cookie,
+                                              AndroidFileStreamOffset offset,
+                                              int whence) {
   auto* file = static_cast<File*>(cookie);
-  fpos64_t pos;
+  AndroidFileStreamOffset pos;
   int saved_errno = 0;
   {
     ScopedBlockingCall scoped_blocking_call(FROM_HERE, BlockingType::MAY_BLOCK);
     pos = lseek64(file->GetPlatformFile(), offset, whence);
-    if (pos == static_cast<fpos64_t>(-1)) {
+    if (pos == static_cast<AndroidFileStreamOffset>(-1)) {
       saved_errno = errno;
     }
   }
-  if (pos == static_cast<fpos64_t>(-1)) {
+  if (pos == static_cast<AndroidFileStreamOffset>(-1)) {
     errno = saved_errno;
   }
   return pos;
@@ -1413,13 +1422,20 @@ FILE* OpenFile(const FilePath& filename, base::cstring_view mode) {
     if (!file->IsValid()) {
       return nullptr;
     }
-    // Wrap `File` with `funopen64()` so `java_parcel_file_descriptor_` stays
+    // Wrap `File` in a stream so `java_parcel_file_descriptor_` stays
     // open until `fclose()` runs; closing it early drops the provider
     // connection and fires `OnCloseListener` while reads are still in flight.
     // `writefn` is null because only read-only modes are accepted above.
+#if defined(__LP64__) && __ANDROID_API__ < 24
+    // LP64 already uses 64-bit positions with the API 23 funopen().
+    FILE* stream =
+        funopen(file.get(), &ReadAndroidFileStream, /*writefn=*/nullptr,
+                &SeekAndroidFileStream, &CloseAndroidFileStream);
+#else
     FILE* stream =
         funopen64(file.get(), &ReadAndroidFileStream, /*writefn=*/nullptr,
                   &SeekAndroidFileStream, &CloseAndroidFileStream);
+#endif
     if (!stream) {
       return nullptr;
     }
