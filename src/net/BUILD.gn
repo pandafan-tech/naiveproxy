@@ -164,7 +164,8 @@ source_set("chrome_root_store_data") {
   ]
   if (chrome_root_store_supported || is_fuchsia) {
     deps += [ "//net/data/ssl/chrome_root_store:gen_root_store_inc" ]
-    if (!is_android) {
+    # Standalone Android Cronet also links EVRootCAMetadata from net.
+    if (!is_android || is_cronet_build) {
       sources += [ "cert/ev_root_ca_metadata_data.cc" ]
     }
   }
