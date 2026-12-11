@@ -2131,8 +2131,6 @@ component("base") {
       "mac/scoped_ioplugininterface.h",
       "mac/scoped_launch_data.h",
       "mac/scoped_mach_msg_destroy.h",
-      "mac/scoped_sending_event.h",
-      "mac/scoped_sending_event.mm",
       "mac/workgroup.cc",
       "mac/workgroup.h",
       "message_loop/message_pump_kqueue.cc",
@@ -2171,6 +2169,8 @@ component("base") {
         "mac/launch_services_spi.h",
         "mac/login_util.cc",
         "mac/login_util.h",
+        "mac/scoped_sending_event.h",
+        "mac/scoped_sending_event.mm",
       ]
     }
 
