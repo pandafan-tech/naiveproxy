@@ -1975,7 +1975,8 @@ void SpdySession::ResetStreamIterator(ActiveStreamMap::iterator it,
   }
   spdy::SpdyStreamId stream_id = it->first;
   RequestPriority priority = it->second->priority();
-  EnqueueResetStreamFrame(stream_id, priority, error_code, description);
+  EnqueueResetStreamFrame(stream_id, priority, error_code, description,
+                          it->second->IsLocallyClosed());
 
   // EnqueueResetStreamFrame() can synchronously call DoDrainSession() ->
   // StartGoingAway() -> CloseActiveStreamIterator(), which erases entries
@@ -1992,7 +1993,8 @@ void SpdySession::ResetStreamIterator(ActiveStreamMap::iterator it,
 void SpdySession::EnqueueResetStreamFrame(spdy::SpdyStreamId stream_id,
                                           RequestPriority priority,
                                           spdy::SpdyErrorCode error_code,
-                                          const std::string& description) {
+                                          const std::string& description,
+                                          bool locally_closed) {
   DCHECK_NE(stream_id, 0u);
 
   net_log_.AddEvent(NetLogEventType::HTTP2_SESSION_SEND_RST_STREAM, [&] {
@@ -2002,8 +2004,9 @@ void SpdySession::EnqueueResetStreamFrame(spdy::SpdyStreamId stream_id,
   DCHECK(buffered_spdy_framer_.get());
   std::unique_ptr<spdy::SpdySerializedFrame> rst_frame(
       buffered_spdy_framer_->CreateRstStream(stream_id, error_code));
-  // Can't send padding if the send window is very tight.
-  if (session_send_window_size_ >= 72) {
+  // Can't send padding if the send window is very tight. A DATA frame after
+  // END_STREAM is a protocol error (RFC 9113 section 5.1).
+  if (!locally_closed && session_send_window_size_ >= 72) {
     constexpr int kNonPaddingSize =
         spdy::kDataFrameMinimumSize + spdy::kRstStreamFrameSize;
     uint8_t padding_length = base::RandIntInclusive(48, 72) - kNonPaddingSize;

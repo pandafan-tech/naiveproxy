@@ -809,10 +809,13 @@ class NET_EXPORT SpdySession
   // Send a RST_STREAM frame with the given parameters. There should
   // either be no active stream with the given ID, or that active
   // stream should be closed shortly after this function is called.
+  // |locally_closed| is true when END_STREAM was already sent on the
+  // stream, so no DATA frame may precede the RST_STREAM.
   void EnqueueResetStreamFrame(spdy::SpdyStreamId stream_id,
                                RequestPriority priority,
                                spdy::SpdyErrorCode error_code,
-                               const std::string& description);
+                               const std::string& description,
+                               bool locally_closed = false);
 
   // Send a PRIORITY frame with the given parameters.
   void EnqueuePriorityFrame(spdy::SpdyStreamId stream_id,
