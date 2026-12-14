@@ -40,9 +40,6 @@
 #include "base/mac/mac_util.h"
 #endif
 
-#if BUILDFLAG(IS_IOS)
-#include "ui/base/device_form_factor.h"
-#endif
 
 #if BUILDFLAG(IS_POSIX) && !BUILDFLAG(IS_MAC)
 #include <sys/utsname.h>
@@ -66,33 +63,36 @@ UserAgentBrandVersion::UserAgentBrandVersion(const std::string& ua_brand,
   version = ua_version;
 }
 
-const std::string UserAgentMetadata::SerializeBrandVersionList(
+namespace {
+
+// Chromium 160 third_party/blink/common/user_agent/user_agent_metadata.cc.
+std::string SerializeBrandVersionList(
     const blink::UserAgentBrandList& ua_brand_version_list) {
-  net::structured_headers::List brand_version_header =
-      net::structured_headers::List();
+  net::structured_headers::List brand_version_header;
   for (const UserAgentBrandVersion& brand_version : ua_brand_version_list) {
-    if (brand_version.version.empty()) {
-      brand_version_header.push_back(
-          net::structured_headers::ParameterizedMember(
-              net::structured_headers::Item(brand_version.brand), {}));
-    } else {
-      brand_version_header.push_back(
-          net::structured_headers::ParameterizedMember(
-              net::structured_headers::Item(brand_version.brand),
-              {std::make_pair(
-                  "v", net::structured_headers::Item(brand_version.version))}));
+    net::structured_headers::Parameters params;
+    if (!brand_version.version.empty()) {
+      params.emplace_back("v", net::structured_headers::Item(
+                                   net::structured_headers::Item::string,
+                                   brand_version.version));
     }
+    brand_version_header.push_back(net::structured_headers::ParameterizedMember(
+        net::structured_headers::Item(net::structured_headers::Item::string,
+                                      brand_version.brand),
+        std::move(params)));
   }
 
   return net::structured_headers::SerializeList(brand_version_header)
       .value_or("");
 }
 
-const std::string UserAgentMetadata::SerializeBrandFullVersionList() {
+}  // namespace
+
+std::string UserAgentMetadata::SerializeBrandFullVersionList() const {
   return SerializeBrandVersionList(brand_full_version_list);
 }
 
-const std::string UserAgentMetadata::SerializeBrandMajorVersionList() {
+std::string UserAgentMetadata::SerializeBrandMajorVersionList() const {
   return SerializeBrandVersionList(brand_version_list);
 }
 }
@@ -100,6 +100,13 @@ const std::string UserAgentMetadata::SerializeBrandMajorVersionList() {
 namespace embedder_support {
 
 namespace {
+
+#if BUILDFLAG(IS_IOS)
+bool IsIosTablet() {
+  return base::StartsWith(base::SysInfo::HardwareModelName(), "iPad",
+                          base::CompareCase::INSENSITIVE_ASCII);
+}
+#endif
 
 #if BUILDFLAG(IS_WIN)
 
@@ -313,9 +320,7 @@ std::string GetUserAgentPlatform() {
 #elif BUILDFLAG(IS_FUCHSIA)
   return "";
 #elif BUILDFLAG(IS_IOS)
-  return ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET
-             ? "iPad; "
-             : "iPhone; ";
+  return IsIosTablet() ? "iPad; " : "iPhone; ";
 #else
 #error Unsupported platform
 #endif
@@ -346,7 +351,7 @@ std::string GetUnifiedPlatform() {
 #elif BUILDFLAG(IS_LINUX)
   return "X11; Linux x86_64";
 #elif BUILDFLAG(IS_IOS)
-  if (ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET) {
+  if (IsIosTablet()) {
     return "iPad; CPU iPad OS 14_0 like Mac OS X";
   }
   return "iPhone; CPU iPhone OS 14_0 like Mac OS X";
@@ -363,9 +368,7 @@ std::string BuildCpuInfo() {
 #if BUILDFLAG(IS_MAC)
   cpuinfo = "Intel";
 #elif BUILDFLAG(IS_IOS)
-  cpuinfo = ui::GetDeviceFormFactor() == ui::DEVICE_FORM_FACTOR_TABLET
-                ? "iPad"
-                : "iPhone";
+  cpuinfo = IsIosTablet() ? "iPad" : "iPhone";
 #elif BUILDFLAG(IS_WIN)
   base::win::OSInfo* os_info = base::win::OSInfo::GetInstance();
   if (os_info->IsWowX86OnAMD64()) {

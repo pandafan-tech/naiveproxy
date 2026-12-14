@@ -2178,3 +2178,17 @@ static_library("preload_decoder") {
   ]
   deps = [ "//base" ]
 }
+
+source_set("naive_preamble") {
+  sources = [
+    "tools/naive/preamble_getter.cc",
+    "tools/naive/preamble_getter.h",
+  ]
+
+  deps = [
+    ":net",
+    "//base",
+    "//components/embedder_support:user_agent",
+    "//url",
+  ]
+}

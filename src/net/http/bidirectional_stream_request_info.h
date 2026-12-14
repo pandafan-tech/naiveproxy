@@ -9,7 +9,9 @@
 
 #include "base/time/time.h"
 #include "net/base/net_export.h"
+#include "net/base/network_anonymization_key.h"
 #include "net/base/network_handle.h"
+#include "net/base/network_isolation_key.h"
 #include "net/base/request_priority.h"
 #include "net/http/http_request_headers.h"
 #include "net/socket/socket_tag.h"
@@ -55,6 +57,10 @@ struct NET_EXPORT BidirectionalStreamRequestInfo {
   // The target network to bind this stream to, or kInvalidNetworkHandle to
   // use the default network.
   handles::NetworkHandle target_network = handles::kInvalidNetworkHandle;
+
+  NetworkIsolationKey network_isolation_key;
+  NetworkAnonymizationKey network_anonymization_key;
+  bool force_quic = false;
 
   // extended_connect_protocol, when non-empty, makes the stream use HTTP/2
   // or HTTP/3 extended CONNECT (RFC 8441 / 9298) instead of plain CONNECT.

@@ -188,6 +188,10 @@ struct URLRequestContextConfig {
   // period of the heartbeat signal.
   base::TimeDelta heartbeat_interval;
 
+  bool naive_preamble_enabled = false;
+  base::TimeDelta naive_preamble_tunnel_timeout;
+  base::TimeDelta naive_preamble_request_timeout;
+
   const std::optional<cronet::proto::ProxyOptions> proxy_options;
 
   // Custom asynchronous TCP dialer callback. When set, this callback will be
