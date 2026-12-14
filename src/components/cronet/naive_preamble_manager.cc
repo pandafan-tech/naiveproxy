@@ -382,7 +382,8 @@ int NaivePreambleManager::Acquire(const SlotKey& key,
   slot.deadline = now + tunnel_timeout_;
   slot.preamble_in_progress = true;
   slot.preamble_getter = std::make_unique<net::PreambleGetter>(
-      key.origin, std::make_unique<BidirectionalStreamPreambleTransport>(
+      key.origin, key.presented_authority,
+      std::make_unique<BidirectionalStreamPreambleTransport>(
                       session_, slot.nik, slot.nak, key.force_quic,
                       key.socket_tag));
 

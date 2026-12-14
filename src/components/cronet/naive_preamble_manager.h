@@ -38,11 +38,13 @@ class NaivePreambleManager {
     std::string isolation_key;
     bool force_quic = false;
     net::SocketTag socket_tag;
+    std::string presented_authority;
 
     bool operator<(const SlotKey& other) const {
-      return std::tie(origin, isolation_key, force_quic, socket_tag) <
+      return std::tie(origin, isolation_key, force_quic, socket_tag,
+                      presented_authority) <
              std::tie(other.origin, other.isolation_key, other.force_quic,
-                      other.socket_tag);
+                      other.socket_tag, other.presented_authority);
     }
     bool operator==(const SlotKey& other) const = default;
   };

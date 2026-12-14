@@ -11,6 +11,7 @@
 #include "base/functional/bind.h"
 #include "base/logging.h"
 #include "base/rand_util.h"
+#include "base/strings/strcat.h"
 #include "base/strings/string_util.h"
 #include "components/embedder_support/user_agent_utils.h"
 #include "net/base/io_buffer.h"
@@ -183,6 +184,7 @@ PreambleGetter::Request::Request() = default;
 PreambleGetter::Request::~Request() = default;
 
 PreambleGetter::PreambleGetter(const url::SchemeHostPort& origin,
+                               const std::string& presented_authority,
                                std::unique_ptr<Transport> transport)
     : origin_(origin), transport_(std::move(transport)) {
   CHECK(origin_.IsValid());
@@ -191,6 +193,13 @@ PreambleGetter::PreambleGetter(const url::SchemeHostPort& origin,
   requests_.push_back(std::make_unique<Request>());
   requests_[0]->path = "/";
   root_ = origin_.GetURL().GetAsReferrer();
+  presented_root_ = root_;
+  if (!presented_authority.empty()) {
+    presented_root_ =
+        GURL(base::StrCat({url::kHttpsScheme, "://", presented_authority, "/"}));
+    CHECK(presented_root_.is_valid()) << presented_authority;
+    authority_ = presented_authority;
+  }
   blink::UserAgentMetadata ua_metadata =
       embedder_support::GetUserAgentMetadata();
   sec_ch_ua_ = ua_metadata.SerializeBrandMajorVersionList();
@@ -298,7 +307,7 @@ void PreambleGetter::AddHeaders(const std::string& path,
   } else {
     headers.SetHeader("sec-fetch-dest", "image");
   }
-  headers.SetHeader("referer", root_.spec());
+  headers.SetHeader("referer", presented_root_.spec());
 
   headers.SetHeader("accept-encoding", "gzip, deflate, br, zstd");
   headers.SetHeader("accept-language", "en-US,en;q=0.9");
@@ -331,6 +340,9 @@ int PreambleGetter::Start(CompletionOnceCallback callback,
   } else {
     info.method = (req.ext == "css" || req.ext == "js") ? "GET" : "HEAD";
     AddHeaders(req.path, req.ext, info.headers);
+  }
+  if (!authority_.empty()) {
+    info.headers.SetHeader("-authority", authority_);
   }
 
   if (req.path == "/" || req.ext == "css") {
@@ -445,12 +457,12 @@ int PreambleGetter::DoReadComplete(size_t preamble_index, int result) {
   std::vector<std::string_view> links =
       ExtractLinkAndScriptURLs(req.last_content);
   for (std::string_view link : links) {
-    GURL gurl = root_.Resolve(link);
+    GURL gurl = presented_root_.Resolve(link);
     if (!gurl.is_valid()) {
       continue;
     }
-    if (gurl.host() != origin_.host() ||
-        gurl.EffectiveIntPort() != origin_.port()) {
+    if (gurl.host() != presented_root_.host() ||
+        gurl.EffectiveIntPort() != presented_root_.EffectiveIntPort()) {
       continue;
     }
 

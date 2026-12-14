@@ -75,7 +75,11 @@ class PreambleGetter {
                       StartCallback callback) = 0;
   };
 
+  // |origin| selects the connection. A non-empty |presented_authority|
+  // (host[:port]) replaces it in :authority, referer and same-origin link
+  // checks, for engines that reach the server through a local route port.
   PreambleGetter(const url::SchemeHostPort& origin,
+                 const std::string& presented_authority,
                  std::unique_ptr<Transport> transport);
   ~PreambleGetter();
   PreambleGetter(const PreambleGetter&) = delete;
@@ -129,6 +133,8 @@ class PreambleGetter {
 
   std::vector<std::unique_ptr<Request>> requests_;
   GURL root_;
+  GURL presented_root_;
+  std::string authority_;
   std::string sec_ch_ua_;
   std::string sec_ch_ua_mobile_;
   std::string sec_ch_ua_platform_;

@@ -367,6 +367,12 @@ void BidirectionalStream::StartOnNetworkThread(
   DCHECK(read_state_ == NOT_STARTED && write_state_ == NOT_STARTED);
   read_state_ = write_state_ = STARTED;
 
+  // Internal to the preamble; never sent.
+  std::string presented_authority =
+      request_info->extra_headers.GetHeader("-preamble-authority")
+          .value_or(std::string());
+  request_info->extra_headers.RemoveHeader("-preamble-authority");
+
   if (request_info->method == "CONNECT" &&
       request_info->url.SchemeIs(url::kHttpsScheme)) {
     if (auto* preamble_manager =
@@ -389,6 +395,7 @@ void BidirectionalStream::StartOnNetworkThread(
       slot_key.isolation_key = std::move(isolation_key);
       slot_key.force_quic = request_info->force_quic;
       slot_key.socket_tag = request_info->socket_tag;
+      slot_key.presented_authority = std::move(presented_authority);
 
       int rv = preamble_manager->Acquire(
           slot_key, &request_info->network_isolation_key,

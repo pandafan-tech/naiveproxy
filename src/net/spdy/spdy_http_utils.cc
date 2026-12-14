@@ -217,6 +217,10 @@ void CreateSpdyHeadersFromHttpRequest(const HttpRequestInfo& info,
       (*headers)[spdy::kHttp2AuthorityHeader] = it.value();
       continue;
     }
+    if (info.method != "CONNECT" && name == "-authority") {
+      (*headers)[spdy::kHttp2AuthorityHeader] = it.value();
+      continue;
+    }
     if (name.empty() || name[0] == ':' || name == "connection" ||
         name == "proxy-connection" || name == "transfer-encoding" ||
         name == "host") {
